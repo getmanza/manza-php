@@ -167,6 +167,57 @@ final class WebhookListenerStreamTest extends TestCase
         $this->assertSame([ListenerEvent::class, ListenerClosed::class], $seen);
     }
 
+    /**
+     * A chunked body goes through PHP's de-chunking filter, which buffers a
+     * large read until it fills: frames must still come out as they arrive.
+     */
+    public function testYieldsEachFrameAsItArrivesOnAChunkedStream(): void
+    {
+        $gate = sys_get_temp_dir() . '/manza-sse-gate-' . bin2hex(random_bytes(6));
+        $server = $this->serve([
+            ['write', SseStubServer::CHUNKED_STREAM_HEADER],
+            ['write', SseStubServer::chunk(self::webhookFrame('1'))],
+            ['wait', $gate],
+            ['write', SseStubServer::chunk(": heartbeat\n\n")],
+            ['write', SseStubServer::chunk(self::closedFrame())],
+            ['write', SseStubServer::chunk('')],
+        ]);
+
+        $seen = [];
+        try {
+            foreach ($this->streamFor($server)->events() as $event) {
+                $seen[] = $event::class;
+                if ($event instanceof ListenerEvent) {
+                    touch($gate);
+                }
+            }
+        } finally {
+            @unlink($gate);
+        }
+
+        $this->assertSame([ListenerEvent::class, ListenerClosed::class], $seen);
+        $this->assertCount(1, $server->requests());
+    }
+
+    /** A large frame split over many chunks is reassembled byte for byte. */
+    public function testReassemblesALargeFrameSplitAcrossChunks(): void
+    {
+        $body = json_encode(['event' => 'payment_link.paid', 'data' => ['note' => str_repeat('é', 15000)]], \JSON_THROW_ON_ERROR | \JSON_UNESCAPED_UNICODE);
+        $frame = self::webhookFrame('7', ['body' => $body]);
+        $steps = [['write', SseStubServer::CHUNKED_STREAM_HEADER]];
+        foreach (str_split($frame, 4000) as $part) {
+            $steps[] = ['write', SseStubServer::chunk($part)];
+        }
+        $steps[] = ['write', SseStubServer::chunk(self::closedFrame())];
+        $steps[] = ['write', SseStubServer::chunk('')];
+        $server = $this->serve($steps);
+
+        $events = self::drain($this->streamFor($server));
+
+        $this->assertSame($body, $events[0]->body);
+        $this->assertEquals(new ListenerClosed('whl_1', 'closed'), $events[1]);
+    }
+
     public function testReturnsTheListenerClosedFrameAndDoesNotReconnect(): void
     {
         $server = $this->serve(SseStubServer::stream(self::closedFrame()));
@@ -382,6 +433,26 @@ final class WebhookListenerStreamTest extends TestCase
 
         $this->expectException(\InvalidArgumentException::class);
         self::drain($this->streamFor($server, ''));
+    }
+
+    /**
+     * Without allow_url_fopen Guzzle's default client has only curl, which
+     * buffers the whole body: the stream would hang silently. allow_url_fopen
+     * cannot change at runtime, so this runs in a child process.
+     */
+    public function testRefusesToStreamOnTheDefaultClientWithoutAllowUrlFopen(): void
+    {
+        $code = sprintf(
+            'require %s; try { iterator_to_array((new Manza\\Client(apiKey: "k", baseUrl: "http://127.0.0.1:1"))'
+            . '->webhookListeners->stream("/api/webhook_listeners/stream/t"), false); echo "no exception"; }'
+            . ' catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(); }',
+            var_export(\dirname(__DIR__) . '/vendor/autoload.php', true),
+        );
+        $output = shell_exec(escapeshellarg(\PHP_BINARY) . ' -d allow_url_fopen=0 -r ' . escapeshellarg($code));
+
+        $this->assertIsString($output);
+        $this->assertStringStartsWith('Manza\\Exception\\ConfigurationException: ', $output);
+        $this->assertStringContainsString('allow_url_fopen', $output);
     }
 
     public function testLetsAnExceptionFromTheConsumerPropagateAsItIsWithoutReconnecting(): void

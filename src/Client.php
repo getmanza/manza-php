@@ -62,6 +62,7 @@ final class Client
     private readonly string $baseUrl;
     private readonly ?string $apiVersion;
     private readonly ClientInterface $httpClient;
+    private readonly bool $ownsHttpClient;
 
     /**
      * @param string|null $apiKey API key (default: the MANZA_API_KEY env var). Required.
@@ -87,6 +88,7 @@ final class Client
         $this->apiKey = $apiKey;
         $this->baseUrl = rtrim($baseUrl ?? self::env('BASE_URL') ?? self::DEFAULT_BASE_URL, '/');
         $this->apiVersion = $apiVersion ?? self::env('API_VERSION');
+        $this->ownsHttpClient = $httpClient === null;
         $this->httpClient = $httpClient ?? new GuzzleClient([RequestOptions::TIMEOUT => $timeout]);
 
         $this->accounts = new Resources\Accounts($this);
@@ -176,10 +178,21 @@ final class Client
      *
      * @internal Used by {@see WebhookListenerStream}.
      *
+     * @throws ConfigurationException when the client's own Guzzle client cannot stream
      * @throws ConnectionException when the connection cannot be opened
      */
     public function openEventStream(string $path, ?string $lastEventId, float $readTimeout): ResponseInterface
     {
+        // Guzzle streams through PHP's stream wrapper; without it the default
+        // client falls back to curl, which buffers the whole body: the stream
+        // would hang without a word.
+        if ($this->ownsHttpClient && !filter_var(\ini_get('allow_url_fopen'), \FILTER_VALIDATE_BOOL)) {
+            throw new ConfigurationException(
+                'Streaming a webhook listener needs allow_url_fopen (Guzzle streams through the PHP stream wrapper); '
+                . 'enable it, or pass an $httpClient whose handler supports the "stream" option.',
+            );
+        }
+
         $headers = $this->headers('text/event-stream');
         $headers['Cache-Control'] = 'no-cache';
         // A compressed stream would be buffered by the decoder.

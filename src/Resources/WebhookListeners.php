@@ -97,14 +97,19 @@ final class WebhookListeners extends AbstractResource
      *   `event_type`, `event_id` and `body`, or a `listener_closed` frame
      *   whose data is not a JSON object;
      * - `\InvalidArgumentException` when `stream_url` is missing, blank or has
-     *   no path.
+     *   no path;
+     * - {@see \Manza\Exception\ConfigurationException} without `allow_url_fopen`
+     *   (below).
      *
      * The stream is always read on the client's base URL: an absolute
      * `stream_url` gives only its path and query, so the API key never leaves
      * the API host (staging answers with a legacy host). A 429, a 5xx or a
      * transport error after the stream first opened is retried. The stream
-     * goes through the client's Guzzle client with the `stream` option; a
-     * custom handler must support it (Guzzle's default does).
+     * goes through the client's Guzzle client with the `stream` option, which
+     * Guzzle's default client honours through the PHP stream wrapper: without
+     * `allow_url_fopen` the client's own Guzzle client cannot stream and this
+     * throws {@see \Manza\Exception\ConfigurationException}; an `$httpClient`
+     * you pass must have a handler that supports the option.
      *
      * @param array<string, mixed>|Response|string $listener
      * @return \Generator<int, ListenerEvent|ListenerClosed, mixed, ListenerClosed>

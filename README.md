@@ -116,8 +116,11 @@ API's 403, which also answers a reconnect to an expired session, `authentication
 on the first connect `rate_limit` or `server` too), on a first connect that fails
 (`ConnectionException`), and on a malformed frame (kind `api`). The stream is read on the
 client's base URL (an absolute `stream_url` gives only its path), so the key never leaves the API
-host. It goes through the client's Guzzle client with the `stream` option: Guzzle's default
-handler streams; a custom handler must support that option.
+host. It goes through the client's Guzzle client with the `stream` option, which Guzzle's
+default client honours through the PHP stream wrapper: it needs `allow_url_fopen` (without it the
+stream throws `ConfigurationException` rather than hang), and an `httpClient` you pass must have a
+handler that supports the option. Chunked and close-delimited streams both yield each frame as it
+arrives.
 
 ## Machine-authorized transfers
 

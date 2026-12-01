@@ -6,6 +6,7 @@ namespace Manza;
 
 use Manza\Exception\ApiException;
 use Manza\Exception\ConnectionException;
+use GuzzleHttp\Psr7\Utils;
 use Manza\Internal\SseFrameParser;
 use Psr\Http\Message\ResponseInterface;
 
@@ -155,6 +156,7 @@ final class WebhookListenerStream
         $status = $response->getStatusCode();
         if ($status < 200 || $status >= 300) {
             $contents = (string) $response->getBody();
+            $response->getBody()->close();
             $decoded = $contents === '' ? null : json_decode($contents, true);
 
             throw ApiException::fromResponse($response, \is_array($decoded) ? $decoded : []);
@@ -179,7 +181,25 @@ final class WebhookListenerStream
             );
         }
 
-        return $response;
+        return self::unbuffered($response);
+    }
+
+    /**
+     * A chunked body goes through PHP's de-chunking filter, which blocks a
+     * read until it has filled the requested length: heartbeats and small
+     * frames would wait for 8 KiB or the end of the connection. A chunk size
+     * of 1 makes each read return what has arrived; a body that is not
+     * chunked is still read straight from the socket in full reads.
+     */
+    private static function unbuffered(ResponseInterface $response): ResponseInterface
+    {
+        $resource = $response->getBody()->detach();
+        if (!\is_resource($resource)) {
+            return $response;
+        }
+        stream_set_chunk_size($resource, 1);
+
+        return $response->withBody(Utils::streamFor($resource));
     }
 
     /**

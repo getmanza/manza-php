@@ -7,9 +7,11 @@ declare(strict_types=1);
  * server for the listen stream tests. It prints its "host:port" on stdout,
  * then serves one connection per script and exits. A script is a list of
  * steps: ["write", text], ["sleep", milliseconds] or ["wait", path] (block
- * until the test creates that file, at most 5 seconds). The connection
- * closes when the script ends (a dropped stream). Each request is appended
- * to the requests file as one JSON line: lowercase header names plus "path".
+ * until the test creates that file; after 5 seconds the script is abandoned
+ * and the connection dropped, so a client that buffers fails instead of
+ * passing late). The connection closes when the script ends (a dropped
+ * stream). Each request is appended to the requests file as one JSON line:
+ * lowercase header names plus "path".
  *
  *   php sse_stub_server.php <scripts.json> <requests.jsonl>
  */
@@ -53,6 +55,9 @@ foreach ($scripts as $steps) {
             $deadline = microtime(true) + 5;
             while (!file_exists($arg) && microtime(true) < $deadline) {
                 usleep(10_000);
+            }
+            if (!file_exists($arg)) {
+                break;
             }
         }
     }

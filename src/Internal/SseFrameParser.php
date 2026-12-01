@@ -43,11 +43,15 @@ final class SseFrameParser
      */
     public function feed(string $chunk): array
     {
+        // Scan only what arrived since the last newline search: a chunked
+        // stream feeds one byte at a time.
+        $from = \strlen($this->buffer);
         $this->buffer .= $chunk;
         $items = [];
-        while (($newline = strpos($this->buffer, "\n")) !== false) {
+        while (($newline = strpos($this->buffer, "\n", $from)) !== false) {
             $line = substr($this->buffer, 0, $newline);
             $this->buffer = substr($this->buffer, $newline + 1);
+            $from = 0;
             if (str_ends_with($line, "\r")) {
                 $line = substr($line, 0, -1);
             }

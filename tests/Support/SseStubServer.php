@@ -38,6 +38,18 @@ final class SseStubServer
     }
 
     /**
+     * The header of an event stream sent with `Transfer-Encoding: chunked`,
+     * the usual HTTP/1.1 framing for a body of unknown length.
+     */
+    public const CHUNKED_STREAM_HEADER = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+
+    /** One HTTP chunk; an empty string is the terminating chunk. */
+    public static function chunk(string $data): string
+    {
+        return $data === '' ? "0\r\n\r\n" : dechex(\strlen($data)) . "\r\n{$data}\r\n";
+    }
+
+    /**
      * A script that answers with a status and a JSON body.
      *
      * @param array<string, mixed>|null $body
