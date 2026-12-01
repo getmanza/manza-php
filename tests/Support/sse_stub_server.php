@@ -6,7 +6,7 @@ declare(strict_types=1);
  * The child process behind Manza\Tests\Support\SseStubServer: a local HTTP
  * server for the listen stream tests. It prints its "host:port" on stdout,
  * then serves one connection per script and exits. A script is a list of
- * steps: ["write", text], ["sleep", milliseconds] or ["wait", path] (block
+ * steps: ["write", base64 text], ["sleep", milliseconds] or ["wait", path] (block
  * until the test creates that file; after 5 seconds the script is abandoned
  * and the connection dropped, so a client that buffers fails instead of
  * passing late). The connection closes when the script ends (a dropped
@@ -47,7 +47,7 @@ foreach ($scripts as $steps) {
 
     foreach ($steps as [$op, $arg]) {
         if ($op === 'write') {
-            @fwrite($conn, $arg);
+            @fwrite($conn, (string) base64_decode($arg, true));
             @fflush($conn);
         } elseif ($op === 'sleep') {
             usleep($arg * 1000);

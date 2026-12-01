@@ -90,7 +90,15 @@ final class SseStubServer
         $dir = sys_get_temp_dir() . '/manza-sse-' . bin2hex(random_bytes(6));
         mkdir($dir);
         $this->dir = $dir;
-        file_put_contents("{$dir}/scripts.json", json_encode(array_values($scripts), \JSON_THROW_ON_ERROR));
+        // Writes travel base64-encoded: a test may split a UTF-8 character.
+        $encoded = array_map(
+            static fn (array $steps): array => array_map(
+                static fn (array $step): array => $step[0] === 'write' ? ['write', base64_encode((string) $step[1])] : $step,
+                $steps,
+            ),
+            array_values($scripts),
+        );
+        file_put_contents("{$dir}/scripts.json", json_encode($encoded, \JSON_THROW_ON_ERROR));
         touch("{$dir}/requests.jsonl");
 
         $process = proc_open(
@@ -105,7 +113,10 @@ final class SseStubServer
 
         $address = fgets($pipes[1]);
         if ($address === false || trim($address) === '') {
-            throw new \RuntimeException('the SSE stub server did not start: ' . (string) file_get_contents("{$dir}/stderr.log"));
+            $stderr = (string) file_get_contents("{$dir}/stderr.log");
+            $this->stop();
+
+            throw new \RuntimeException("the SSE stub server did not start: {$stderr}");
         }
         $this->address = trim($address);
     }

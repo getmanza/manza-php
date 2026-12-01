@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Manza\Tests;
 
+use GuzzleHttp\Client as GuzzleClient;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\BufferStream;
+use GuzzleHttp\Psr7\Response as Psr7Response;
 use Manza\Client;
 use Manza\Exception\ApiException;
 use Manza\Exception\ConnectionException;
@@ -216,6 +221,26 @@ final class WebhookListenerStreamTest extends TestCase
 
         $this->assertSame($body, $events[0]->body);
         $this->assertEquals(new ListenerClosed('whl_1', 'closed'), $events[1]);
+    }
+
+    /** SSE allows CRLF and lone CR line endings, and one leading byte order mark. */
+    public function testParsesCrlfAndCrLineEndingsAndALeadingBomEvenWhenSplitByteByByte(): void
+    {
+        $crlf = str_replace("\n", "\r\n", self::webhookFrame('1'));
+        $cr = str_replace("\n", "\r", self::webhookFrame('2', ['id' => 'dlv_2']));
+        $steps = [['write', SseStubServer::STREAM_HEADER]];
+        foreach (str_split("\u{FEFF}" . $crlf . $cr) as $byte) {
+            $steps[] = ['write', $byte];
+        }
+        $steps[] = ['write', self::closedFrame()];
+        $server = $this->serve($steps);
+
+        $events = self::drain($this->streamFor($server));
+
+        $this->assertEquals(new ListenerEvent('dlv_1', 'payment_link.paid', 'evt_1', self::BODY_JSON, '1'), $events[0]);
+        $this->assertEquals(new ListenerEvent('dlv_2', 'payment_link.paid', 'evt_1', self::BODY_JSON, '2'), $events[1]);
+        $this->assertEquals(new ListenerClosed('whl_1', 'closed'), $events[2]);
+        $this->assertCount(3, $events);
     }
 
     public function testReturnsTheListenerClosedFrameAndDoesNotReconnect(): void
@@ -455,6 +480,24 @@ final class WebhookListenerStreamTest extends TestCase
         $this->assertStringContainsString('allow_url_fopen', $output);
     }
 
+    /** A custom handler's body that holds no PHP stream is read as it is, never detached. */
+    public function testReadsABodyThatIsNotResourceBackedFromACustomHandler(): void
+    {
+        $body = new BufferStream();
+        $body->write(self::webhookFrame('1') . self::closedFrame());
+        $http = new GuzzleClient(['handler' => HandlerStack::create(new MockHandler([
+            new Psr7Response(200, ['Content-Type' => 'text/event-stream'], $body),
+        ]))]);
+        $client = new Client(apiKey: 'k', baseUrl: 'https://ma.manza.dev', httpClient: $http);
+
+        $events = self::drain(new WebhookListenerStream($client, self::TOKEN_PATH, sleep: function (): void {
+            throw new \LogicException('the stream reconnected');
+        }));
+
+        $this->assertSame('dlv_1', $events[0]->id);
+        $this->assertEquals(new ListenerClosed('whl_1', 'closed'), $events[1]);
+    }
+
     public function testLetsAnExceptionFromTheConsumerPropagateAsItIsWithoutReconnecting(): void
     {
         $server = $this->serve(SseStubServer::stream(self::webhookFrame('1')));
@@ -475,6 +518,8 @@ final class WebhookListenerStreamTest extends TestCase
         $server = $this->serve(SseStubServer::stream(self::webhookFrame('1'), self::closedFrame()));
 
         $events = $this->streamFor($server)->events();
+        usleep(50_000);
+        $this->assertSame([], $server->requests(), 'nothing is sent before iterating');
 
         $this->assertSame('dlv_1', $events->current()->id);
     }

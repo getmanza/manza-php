@@ -17,7 +17,12 @@ use Manza\ListenerEvent;
  */
 final class SseFrameParser
 {
+    private const BOM = "\u{FEFF}";
+
     private string $buffer = '';
+    /** Bytes of the buffer already searched for a line end. */
+    private int $scanned = 0;
+    private bool $bomChecked = false;
     private ?string $event = null;
     /** @var list<string> */
     private array $data = [];
@@ -35,7 +40,8 @@ final class SseFrameParser
     /**
      * Returns a ListenerEvent per complete webhook frame and a
      * ListenerClosed for listener_closed; skips comments (heartbeats) and any
-     * other event.
+     * other event. Lines end in LF, CRLF or a lone CR; one leading byte order
+     * mark is dropped.
      *
      * @return list<ListenerEvent|ListenerClosed>
      *
@@ -43,18 +49,38 @@ final class SseFrameParser
      */
     public function feed(string $chunk): array
     {
-        // Scan only what arrived since the last newline search: a chunked
-        // stream feeds one byte at a time.
-        $from = \strlen($this->buffer);
+        // Scan only what arrived since the last search: a chunked stream
+        // feeds one byte at a time.
+        $from = $this->scanned;
         $this->buffer .= $chunk;
-        $items = [];
-        while (($newline = strpos($this->buffer, "\n", $from)) !== false) {
-            $line = substr($this->buffer, 0, $newline);
-            $this->buffer = substr($this->buffer, $newline + 1);
-            $from = 0;
-            if (str_ends_with($line, "\r")) {
-                $line = substr($line, 0, -1);
+        if (!$this->bomChecked) {
+            if (\strlen($this->buffer) < 3 && str_starts_with(self::BOM, $this->buffer)) {
+                return [];
             }
+            if (str_starts_with($this->buffer, self::BOM)) {
+                $this->buffer = substr($this->buffer, 3);
+            }
+            $this->bomChecked = true;
+            $from = 0;
+        }
+
+        $items = [];
+        $length = \strlen($this->buffer);
+        while (($end = $from + strcspn($this->buffer, "\r\n", $from)) < $length) {
+            $width = 1;
+            if ($this->buffer[$end] === "\r") {
+                // A CR at the end of what arrived may be the first half of a CRLF.
+                if ($end + 1 === $length) {
+                    break;
+                }
+                if ($this->buffer[$end + 1] === "\n") {
+                    $width = 2;
+                }
+            }
+            $line = substr($this->buffer, 0, $end);
+            $this->buffer = substr($this->buffer, $end + $width);
+            $length = \strlen($this->buffer);
+            $from = 0;
 
             if ($line === '') {
                 $item = $this->dispatch();
@@ -65,6 +91,7 @@ final class SseFrameParser
                 $this->field($line);
             }
         }
+        $this->scanned = min($from + strcspn($this->buffer, "\r\n", min($from, $length)), $length);
 
         return $items;
     }

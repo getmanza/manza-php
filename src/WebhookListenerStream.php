@@ -193,6 +193,11 @@ final class WebhookListenerStream
      */
     private static function unbuffered(ResponseInterface $response): ResponseInterface
     {
+        // A custom handler's body may hold no PHP stream: read it as it is.
+        $meta = $response->getBody()->getMetadata();
+        if (!\is_array($meta) || !isset($meta['stream_type'])) {
+            return $response;
+        }
         $resource = $response->getBody()->detach();
         if (!\is_resource($resource)) {
             return $response;
