@@ -1,0 +1,38 @@
+tests/FixtureIds.php
+  s_2baa6de7b7fa82::t_ea0423be2b1274 27-30
+tests/Support/SseStubServer.php
+  s_2baa6de7b7fa82::t_5f65df70195750 1-129
+src/Internal/SseFrameParser.php
+  s_2baa6de7b7fa82::t_f07862c93e4c6c 1-170
+tests/WebhookDeliveriesTest.php
+  s_2baa6de7b7fa82::t_790385c0895ef1 1-117
+tests/WebhookListenerStreamTest.php
+  s_2baa6de7b7fa82::t_fc92776b144fe0 1-143,145-410
+  s_2baa6de7b7fa82::t_c4ae076922533b 144
+src/Resources/WebhookListeners.php
+  s_2baa6de7b7fa82::t_69b079a6b92022 1-133
+tests/WebhookListenersTest.php
+  s_2baa6de7b7fa82::t_5fee3cabcb6c94 1-125
+tests/Support/sse_stub_server.php
+  s_2baa6de7b7fa82::t_2c3327a0a753fe 1-63
+src/WebhookListenerStream.php
+  s_2baa6de7b7fa82::t_294114804f2243 1-211
+tests/WebhookEventsTest.php
+  s_2baa6de7b7fa82::t_a1cfe257fbb016 1-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.2",
+  "base_commit_sha": "b94d24c3e84a06bcfb53e1e6377b7c058c7b0d88",
+  "prompts": {},
+  "sessions": {
+    "s_2baa6de7b7fa82": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4431c293-ac8a-4abe-9103-ab44e850eaa9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "mhenrixon <mikael@mhenrixon.com>"
+    }
+  }
+}
