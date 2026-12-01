@@ -15,10 +15,12 @@ use Psr\Http\Message\ResponseInterface;
  * instead of subclassing. A `conflict` (409) carries {@see ApiException::$paymentId}
  * for a duplicate transfer `client_reference`. A `validation` 422 whose
  * `type` is `plan_limit_reached` is thrown as its subclass
- * {@see PlanLimitReachedException}, carrying the cap.
+ * {@see PlanLimitReachedException}, carrying the cap. A `forbidden` 403
+ * whose `type` is `entity_restricted` is thrown as its subclass
+ * {@see EntityRestrictedException}.
  *
- * Not final only so {@see PlanLimitReachedException} can extend it; don't
- * subclass it yourself.
+ * Not final only so {@see PlanLimitReachedException} and
+ * {@see EntityRestrictedException} can extend it; don't subclass it yourself.
  */
 class ApiException extends \RuntimeException
 {
@@ -97,6 +99,15 @@ class ApiException extends \RuntimeException
                 limitKind: \is_string($payload['kind'] ?? null) ? $payload['kind'] : null,
                 current: \is_int($payload['current'] ?? null) ? $payload['current'] : null,
                 max: \is_int($payload['max'] ?? null) ? $payload['max'] : null,
+            );
+        }
+
+        if ($status === 403 && $type === 'entity_restricted') {
+            return new EntityRestrictedException(
+                message: $message,
+                param: $param,
+                requestId: $requestId,
+                body: $body,
             );
         }
 

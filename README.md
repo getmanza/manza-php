@@ -64,6 +64,61 @@ $client->payeeTrustRequests->create([$externalAccountId]);
 $client->payeeTrustRequests->get($trustRequestId);
 ```
 
+## Webhook deliveries
+
+```php
+$client->webhookEndpoints->retryFailed($endpointId);                  // 202 {status: "queued", count}: failed deliveries of the last 7 days
+$client->webhookDeliveries->list($endpointId, status: 'failed');      // an endpoint's deliveries (a Manza\Page)
+$client->webhookDeliveries->get($deliveryId);                         // adds payload and response_body
+$client->webhookDeliveries->retry($deliveryId);                       // 202; one that has not failed is a `validation` ApiException (state_error)
+```
+
+`event_type` is an open string. `Manza\WebhookEvents` names the reversal events
+(`PAYMENT_LINK_REFUNDED`, `CHECKOUT_SESSION_CHARGED_BACK`, …; the `*_DISPUTE_OPENED` ones are
+South Africa only, and every one is sent only to an endpoint that subscribes to it by name).
+Their `data.reversal`, and each entry of a checkout session's `transaction.reversals` (once
+paid; an unpaid session's `transaction` is null), carries open-string `kind`, `status` and
+`resolution`, with the values known today in `Manza\Reversal`. Payment links and checkout
+sessions carry `reversed_amount`.
+
+## Listen sessions (beta)
+
+A copy of the entity's webhook events streamed to a local tool, with no public endpoint (what
+`manza listen` uses). Needs the `webhook_listeners:write` scope; `authorizer: true` also mirrors
+transfer-authorization challenges and needs `transfers:authorize`. Beta: this surface may change
+in a minor release.
+
+```php
+use Manza\ListenerClosed;
+use Manza\ListenerEvent;
+use Manza\Webhook;
+
+$listener = $client->webhookListeners->create(events: ['payment_link.paid'])->body; // [] = every event; 12h session
+
+foreach ($client->webhookListeners->stream($listener) as $event) {
+    if ($event instanceof ListenerEvent) {   // id (delivery), eventType, eventId, body (the exact JSON text), streamId
+        $timestamp = time();
+        $signature = Webhook::sign($event->body, $timestamp, $listener['signing_secret']);
+        // POST $event->body to the local server with X-Manza-Signature / X-Manza-Timestamp
+    } elseif ($event instanceof ListenerClosed) { // reason: closed, revoked or key_changed; the stream ends here
+        error_log("listen session {$event->reason}");
+    }
+}
+
+$client->webhookListeners->close($listener['id']);
+```
+
+The stream reconnects a dropped connection with `Last-Event-ID` (0.5s to 10s backoff, honouring a
+429's `Retry-After`), so no frame the server still keeps (about 5 minutes) is lost or repeated;
+pass `lastEventId:` to resume after a `streamId` from an earlier run. It throws, ending the
+stream, on a refused connect with the `ApiException` for its status (kind `forbidden` for the
+API's 403, which also answers a reconnect to an expired session, `authentication` for a 401, and
+on the first connect `rate_limit` or `server` too), on a first connect that fails
+(`ConnectionException`), and on a malformed frame (kind `api`). The stream is read on the
+client's base URL (an absolute `stream_url` gives only its path), so the key never leaves the API
+host. It goes through the client's Guzzle client with the `stream` option: Guzzle's default
+handler streams; a custom handler must support that option.
+
 ## Machine-authorized transfers
 
 A draft inside your entity's authorization envelope (trusted payee, or a new one when you allow it, within limits) is sent to your enrolled authorizer endpoint as a `payment.authorization_requested` webhook carrying an `authorization.id` and a one-time `nonce`. Your system checks it against its own ledger, signs it and authorizes it with a **different API key** from the one that created it. [`examples/transfer_authorizer/`](examples/transfer_authorizer/) runs the whole flow; the [transfer authorization docs](https://ma.manza.finance/docs/api/transfer-authorization) cover every rule.
@@ -173,7 +228,10 @@ are both `validation`; 409 is `conflict`. A 422 whose `type` is
 `plan_limit_reached` (a plan cap: retrying does not help) is thrown as the
 subclass `Manza\Exception\PlanLimitReachedException`, still of kind
 `validation`, carrying `limitKind` (what is capped, the API's `kind`),
-`current` and `max`. Transport failures throw
+`current` and `max`. A 403 whose `type` is `entity_restricted` (staff keep
+the entity read-only: every endpoint refuses until they lift it) is thrown
+as the subclass `Manza\Exception\EntityRestrictedException`, still of kind
+`forbidden`. Transport failures throw
 `Manza\Exception\ConnectionException`; client misconfiguration throws
 `Manza\Exception\ConfigurationException`.
 

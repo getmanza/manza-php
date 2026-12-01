@@ -91,6 +91,19 @@ final class WebhookEndpoints extends AbstractResource
     }
 
     /**
+     * POST /api/webhook_endpoints/:id/retry_failed
+     *
+     * Queues the endpoint's failed deliveries of the last 7 days again (at
+     * most 500): 202 `{status: "queued", count}`. A disabled endpoint throws
+     * a `validation` {@see \Manza\Exception\ApiException} with `type`
+     * "state_error". One delivery: {@see WebhookDeliveries::retry()}.
+     */
+    public function retryFailed(string $id): Response
+    {
+        return $this->client->request('POST', Client::encodePath('api/webhook_endpoints', $id, 'retry_failed'));
+    }
+
+    /**
      * POST /api/webhook_endpoints/:id/disable
      */
     public function disable(string $id): Response

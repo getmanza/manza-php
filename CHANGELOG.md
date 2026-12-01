@@ -7,6 +7,37 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-01
+
+Synced to the Manza API at getmanza/app `f9c74dc9df` (API version still `2026-11-13`, no request migrations). Additive: no SDK signature changed. Mirrors manza-ruby 2.1.0 (getmanza/manza-ruby#31).
+
+### Added
+
+- `$client->webhookDeliveries`: `list($endpointId, status:, limit:, cursor:)` (`GET /api/webhook_endpoints/:id/deliveries`; `status` failed, pending or succeeded, any other a 400 `validation` `ApiException` with `param` `status`), `get($id)` (adds `payload` and `response_body`) and `retry($id)` (202 `{delivery_id, status: "queued"}`; a delivery that has not failed, a disabled endpoint or a closed transfer challenge throws a 422 `validation` `ApiException`, `type` `state_error`). `WebhookDeliveries::STATUSES` names the statuses
+- `$client->webhookEndpoints->retryFailed($id)`: queues the endpoint's failed deliveries of the last 7 days (at most 500), 202 `{status: "queued", count}`
+- **Beta:** listen sessions. `$client->webhookListeners->create(events:, authorizer:)` (201 `{id, events, authorizer, expires_at, stream_url, signing_secret}`), `close($id)` (`DELETE`), and `stream($listener, lastEventId:)`, a `\Generator` that reads the session's server-sent event stream through the client's Guzzle client (the `stream` option; no new dependency) and yields a `Manza\ListenerEvent` (`id`, `eventType`, `eventId`, `body` as the exact JSON text, `streamId`) per `webhook` frame, then a `Manza\ListenerClosed` (`id`, `reason`) that ends the stream and is its return value. A dropped connection is reopened with `Last-Event-ID` (backoff 0.5s to 10s, at least a 429's `Retry-After`); a refused connect, a first connect that fails, a non-event-stream answer or a malformed frame (a `webhook` frame missing a non-empty `id`, `event_type`, `event_id` or `body`, or a `listener_closed` frame whose data is not a JSON object) throws. The stream is read on the client's base URL: an absolute `stream_url` gives only its path and query, so the API key never leaves the API host, and a redirect is never followed. Needs the new API key scope `webhook_listeners:write` (`WebhookListeners::SCOPE`)
+- `Manza\Exception\EntityRestrictedException`, a subclass of `ApiException` (kind `forbidden`) thrown for a 403 whose `type` is `entity_restricted`: staff keep the entity read-only and every endpoint refuses until they lift it
+- `Manza\WebhookEvents` constants for the reversal events: `payment_link.refunded`, `payment_link.charged_back`, `payment_link.dispute_opened`, `checkout_session.refunded`, `checkout_session.charged_back` and `checkout_session.dispute_opened` (`dispute_opened` South Africa only; each is sent only to an endpoint subscribed to it by name). `Manza\Reversal` names the known `kind` (`refund`, `chargeback`), `status` (`pending`, `completed`, `cancelled`) and `resolution` (`won`) values; all three stay open strings
+- Documented: `reversed_amount` (a decimal string) on payment links and checkout sessions, and `transaction.reversals` on checkout sessions; the SDK passes them through unchanged
+
+### Server behaviour
+
+The API changed these without a wire-shape change; the SDK is unchanged.
+
+- `invoices->send()` on an invoice without a usable `send_to_email` throws a 422 `validation` `ApiException` with `param` `send_to_email` and leaves the invoice as it was (it used to be marked `sent`). An `overdue` invoice can be sent: it stays `overdue` and gets `sent_at`
+- `invoices->create()` (and `creditNote()`) with a key holding `invoices:auto_approve` and no `send_to_email` answers `status: approved` with `sent_at: null` (it used to answer `sent`)
+- `invoices->markAsPaid()` takes an unsent `approved` invoice
+- Credit notes: `due_date` is always null (an update that sets one is a 422), `status` is one of draft, pending_approval, declined, approved, sent or cancelled, `markAsPaid()` throws a 422 `state_error`, and cancelling one in `pending_approval` throws a 422 `state_error`
+- An invoice `reference` over 64 characters throws a 422 `validation` `ApiException` with `param` `reference`
+- A South African sole trader without a CIPC number can invoice
+- Transactions: `source_type` may be `bill_payment` (Morocco), and `transaction_type` may be `Bill Payment`, `Mobile Top-up`, `Card Payment Refund`, `Card Payment Reversed` or `Card Payment Reversal Undone`
+- The 403s "API access not enabled" and "Feature not enabled" for the API, webhooks, payment links and invoicing are gone, as is the flag that gated `transfer_method` `instant` in Morocco: `instant` is now always accepted there (`standard` still is too). The `ip_not_allowed` 403 has a new message
+
+### Changed
+
+- Tests replay `getmanza/manza-ruby`'s `cassettes-v2.1.0` (was `v2.0.0`): every cassette is re-recorded, `invoices/create` sends `issue_date` `2026-12-01` and `due_date` `2026-12-31`, and the new `webhook_deliveries/*`, `webhook_endpoints/retry_failed*`, `webhook_listeners/*` and `invoices/create_long_reference` cassettes are replayed. The stream has no cassette: `tests/WebhookListenerStreamTest.php` runs it against a local socket (`tests/Support/SseStubServer.php`)
+- `tests/FixtureIds.php` gains `MANZA_FIXTURE_WEBHOOK_DELIVERY_ID` (`fixture-webhook-delivery-id`)
+
 ## [2.0.0] - 2026-11-14
 
 Synced to the Manza API at getmanza/app `906ec486e5` (API version `2026-11-13`). A major release: see Migrating from 1.x below.

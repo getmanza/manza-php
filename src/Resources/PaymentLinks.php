@@ -9,7 +9,9 @@ use Manza\Page;
 use Manza\Response;
 
 /**
- * Standalone payment links (not attached to an invoice).
+ * Standalone payment links (not attached to an invoice). Responses carry
+ * `reversed_amount`, a decimal string: what refunds and chargebacks took
+ * back from the link's payments.
  */
 final class PaymentLinks extends AbstractResource
 {

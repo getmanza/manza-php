@@ -190,6 +190,14 @@ final class ClientTest extends TestCase
         $this->assertInstanceOf(\Manza\Resources\PayeeTrustRequests::class, $client->payeeTrustRequests);
     }
 
+    public function testExposesWebhookDeliveriesAndWebhookListeners(): void
+    {
+        $client = new Client(apiKey: 'test', baseUrl: 'http://127.0.0.1:1');
+
+        $this->assertInstanceOf(\Manza\Resources\WebhookDeliveries::class, $client->webhookDeliveries);
+        $this->assertInstanceOf(\Manza\Resources\WebhookListeners::class, $client->webhookListeners);
+    }
+
     public function testListLimitValidation(): void
     {
         $client = new Client(apiKey: 'test', baseUrl: 'http://127.0.0.1:1');

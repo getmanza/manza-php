@@ -63,7 +63,13 @@ final class Invoices extends AbstractResource
      * (`id`, `name`, `currency_code`, and `rib` in Morocco or
      * `account_number` in South Africa) and `payment_link` once one exists.
      * A plan that caps invoices throws
-     * {@see \Manza\Exception\PlanLimitReachedException}.
+     * {@see \Manza\Exception\PlanLimitReachedException}. A `reference` over
+     * 64 characters throws a `validation` {@see \Manza\Exception\ApiException}
+     * (`param` "reference").
+     *
+     * A key holding `invoices:auto_approve` gets the invoice `approved` at
+     * once; with a `send_to_email` it is also sent (`sent`, `sent_at` set),
+     * without one it stays `approved` with `sent_at` null.
      *
      * @param array<string, mixed> $attributes snake_case keys, exactly what the API accepts
      */
@@ -88,6 +94,14 @@ final class Invoices extends AbstractResource
 
     /**
      * POST /api/invoices/:id/send
+     *
+     * Emails an `approved` or `overdue` invoice (an overdue one stays
+     * `overdue` and gets `sent_at`). An invoice without a usable
+     * `send_to_email` throws a `validation` {@see \Manza\Exception\ApiException}
+     * (422, `param` "send_to_email") and is left as it was. The address can
+     * be set only while the invoice is editable (draft, pending_approval or
+     * declined: on {@see create()} or {@see update()}); an approved or
+     * overdue one without it can only be marked as paid or cancelled.
      */
     public function send(string $id): Response
     {
@@ -96,6 +110,9 @@ final class Invoices extends AbstractResource
 
     /**
      * POST /api/invoices/:id/mark_as_paid
+     *
+     * Takes a `sent`, `overdue` or unsent `approved` invoice. A credit note
+     * throws a `validation` {@see \Manza\Exception\ApiException} (`state_error`).
      */
     public function markAsPaid(string $id): Response
     {
@@ -112,6 +129,12 @@ final class Invoices extends AbstractResource
 
     /**
      * POST /api/invoices/:id/credit_note
+     *
+     * A credit note's `due_date` is always null (an update that sets one
+     * throws a `validation` {@see \Manza\Exception\ApiException}), and its
+     * `status` is one of draft, pending_approval, declined, approved, sent or
+     * cancelled. Cancelling one in `pending_approval` throws a `validation`
+     * ApiException (`state_error`).
      */
     public function creditNote(string $id): Response
     {
