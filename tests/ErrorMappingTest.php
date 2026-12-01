@@ -12,6 +12,7 @@ use GuzzleHttp\Psr7\Response as Psr7Response;
 use PHPUnit\Framework\TestCase;
 use Manza\Client;
 use Manza\Exception\ApiException;
+use Manza\Exception\EntityRestrictedException;
 use Manza\Exception\PlanLimitReachedException;
 use Manza\Resources\Payments;
 use Manza\Resources\TransferDrafts;
@@ -159,6 +160,43 @@ final class ErrorMappingTest extends TestCase
         } catch (ApiException $e) {
             $this->assertSame(ApiException::class, $e::class);
             $this->assertSame('server', $e->kind);
+        }
+    }
+
+    /**
+     * The API's body verbatim (getmanza/app app/controllers/api/base_controller.rb),
+     * sent on every endpoint while staff keep the entity read-only.
+     */
+    public function testMaps403EntityRestrictedToEntityRestrictedExceptionOfKindForbidden(): void
+    {
+        $client = $this->client([
+            $this->errorResponse(403, ['type' => 'entity_restricted', 'message' => 'Entity is restricted']),
+        ]);
+
+        try {
+            $client->entity->get();
+            $this->fail('expected EntityRestrictedException');
+        } catch (EntityRestrictedException $e) {
+            $this->assertInstanceOf(ApiException::class, $e);
+            $this->assertSame(403, $e->status);
+            $this->assertSame('forbidden', $e->kind);
+            $this->assertSame('entity_restricted', $e->type);
+            $this->assertSame('Entity is restricted', $e->getMessage());
+        }
+    }
+
+    public function testKeepsAnyOther403APlainForbiddenApiException(): void
+    {
+        $client = $this->client([
+            $this->errorResponse(403, ['type' => 'insufficient_scope', 'message' => 'Missing scope']),
+        ]);
+
+        try {
+            $client->entity->get();
+            $this->fail('expected ApiException');
+        } catch (ApiException $e) {
+            $this->assertSame(ApiException::class, $e::class);
+            $this->assertSame('forbidden', $e->kind);
         }
     }
 

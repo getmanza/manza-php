@@ -11,6 +11,7 @@ use GuzzleHttp\RequestOptions;
 use Manza\Exception\ApiException;
 use Manza\Exception\ConfigurationException;
 use Manza\Exception\ConnectionException;
+use Psr\Http\Message\ResponseInterface;
 
 /**
  * The SDK entry point. Resources hang off it as readonly properties.
@@ -48,7 +49,11 @@ final class Client
      *   same methods, calling `/api/payments`.
      */
     public readonly Resources\TransferDrafts $transferDrafts;
+    public readonly Resources\WebhookDeliveries $webhookDeliveries;
     public readonly Resources\WebhookEndpoints $webhookEndpoints;
+
+    /** Listen sessions (beta). */
+    public readonly Resources\WebhookListeners $webhookListeners;
 
     /** @var array<string, true> */
     private static array $warned = [];
@@ -57,6 +62,7 @@ final class Client
     private readonly string $baseUrl;
     private readonly ?string $apiVersion;
     private readonly ClientInterface $httpClient;
+    private readonly bool $ownsHttpClient;
 
     /**
      * @param string|null $apiKey API key (default: the MANZA_API_KEY env var). Required.
@@ -82,6 +88,7 @@ final class Client
         $this->apiKey = $apiKey;
         $this->baseUrl = rtrim($baseUrl ?? self::env('BASE_URL') ?? self::DEFAULT_BASE_URL, '/');
         $this->apiVersion = $apiVersion ?? self::env('API_VERSION');
+        $this->ownsHttpClient = $httpClient === null;
         $this->httpClient = $httpClient ?? new GuzzleClient([RequestOptions::TIMEOUT => $timeout]);
 
         $this->accounts = new Resources\Accounts($this);
@@ -95,7 +102,9 @@ final class Client
         $this->payments = new Resources\Payments($this);
         $this->transferAuthorizer = new Resources\TransferAuthorizer($this);
         $this->transferDrafts = new Resources\TransferDrafts($this);
+        $this->webhookDeliveries = new Resources\WebhookDeliveries($this);
         $this->webhookEndpoints = new Resources\WebhookEndpoints($this);
+        $this->webhookListeners = new Resources\WebhookListeners($this);
     }
 
     /**
@@ -118,14 +127,7 @@ final class Client
             $url .= '?' . http_build_query($query);
         }
 
-        $headers = [
-            'Authorization' => 'Bearer ' . $this->apiKey,
-            'User-Agent' => 'manza-php/' . self::VERSION,
-            'Accept' => 'application/json',
-        ];
-        if ($this->apiVersion !== null && $this->apiVersion !== '') {
-            $headers['Manza-Version'] = $this->apiVersion;
-        }
+        $headers = $this->headers('application/json');
 
         $options = [
             RequestOptions::HTTP_ERRORS => false,
@@ -166,6 +168,54 @@ final class Client
             body: $parsed,
             raw: $contents,
         );
+    }
+
+    /**
+     * Opens a server-sent event stream on the API host: GET $path (a path
+     * and query, resolved against the base URL like every other request)
+     * with the `stream` option, never following a redirect. The response
+     * comes back whatever its status, its body unread.
+     *
+     * @internal Used by {@see WebhookListenerStream}.
+     *
+     * @throws ConfigurationException when the client's own Guzzle client cannot stream
+     * @throws ConnectionException when the connection cannot be opened
+     */
+    public function openEventStream(string $path, ?string $lastEventId, float $readTimeout): ResponseInterface
+    {
+        // Guzzle streams through PHP's stream wrapper; without it the default
+        // client falls back to curl, which buffers the whole body: the stream
+        // would hang without a word.
+        if ($this->ownsHttpClient && !filter_var(\ini_get('allow_url_fopen'), \FILTER_VALIDATE_BOOL)) {
+            throw new ConfigurationException(
+                'Streaming a webhook listener needs allow_url_fopen (Guzzle streams through the PHP stream wrapper); '
+                . 'enable it, or pass an $httpClient whose handler supports the "stream" option.',
+            );
+        }
+
+        $headers = $this->headers('text/event-stream');
+        $headers['Cache-Control'] = 'no-cache';
+        // A compressed stream would be buffered by the decoder.
+        $headers['Accept-Encoding'] = 'identity';
+        if ($lastEventId !== null && $lastEventId !== '') {
+            $headers['Last-Event-ID'] = $lastEventId;
+        }
+
+        try {
+            return $this->httpClient->request('GET', $this->baseUrl . '/' . ltrim($path, '/'), [
+                RequestOptions::HTTP_ERRORS => false,
+                RequestOptions::ALLOW_REDIRECTS => false,
+                RequestOptions::STREAM => true,
+                RequestOptions::DECODE_CONTENT => false,
+                // The stream stays open for hours: no total timeout, only a
+                // read timeout between bytes (the server's heartbeats).
+                RequestOptions::TIMEOUT => 0,
+                RequestOptions::READ_TIMEOUT => $readTimeout,
+                RequestOptions::HEADERS => $headers,
+            ]);
+        } catch (TransferException $e) {
+            throw new ConnectionException('Stream connection failed: ' . $e->getMessage(), previous: $e);
+        }
     }
 
     /**
@@ -239,6 +289,23 @@ final class Client
         }
 
         return implode('/', $parts);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function headers(string $accept): array
+    {
+        $headers = [
+            'Authorization' => 'Bearer ' . $this->apiKey,
+            'User-Agent' => 'manza-php/' . self::VERSION,
+            'Accept' => $accept,
+        ];
+        if ($this->apiVersion !== null && $this->apiVersion !== '') {
+            $headers['Manza-Version'] = $this->apiVersion;
+        }
+
+        return $headers;
     }
 
     /**

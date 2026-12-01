@@ -101,7 +101,8 @@ final class ResourcesTest extends TestCase
     /**
      * Fixed dates keep the recorded body stable. The API refuses an issue
      * date in a month before the entity's newest invoice number (the fixture
-     * entity has one in November 2026) or more than a month ahead.
+     * entity has one in November 2026, maybe December by now) or more than a
+     * month ahead.
      */
     public function testInvoicesCreatePaidIntoTheAccountAskingForAPaymentLink(): void
     {
@@ -111,8 +112,8 @@ final class ResourcesTest extends TestCase
             'customer_id' => FixtureIds::id('MANZA_FIXTURE_CUSTOMER_ID'),
             'account_id' => FixtureIds::id('MANZA_FIXTURE_ACCOUNT_ID'),
             'currency_code' => 'MAD',
-            'issue_date' => '2026-11-14',
-            'due_date' => '2026-12-14',
+            'issue_date' => '2026-12-01',
+            'due_date' => '2026-12-31',
             'generate_payment_link' => true,
             'items' => [
                 ['description' => 'SDK fixture line', 'quantity' => 1, 'unit_price' => '100.00'],
@@ -179,6 +180,31 @@ final class ResourcesTest extends TestCase
         }
     }
 
+    /** A reference holds at most 64 characters; a longer one is refused and nothing is created. */
+    public function testInvoicesCreateWithAReferenceOver64CharactersIsAValidationErrorWithParamReference(): void
+    {
+        $client = $this->replayClient('invoices/create_long_reference');
+
+        try {
+            $client->invoices->create([
+                'customer_id' => FixtureIds::id('MANZA_FIXTURE_CUSTOMER_ID'),
+                'account_id' => FixtureIds::id('MANZA_FIXTURE_ACCOUNT_ID'),
+                'currency_code' => 'MAD',
+                'issue_date' => '2026-12-01',
+                'due_date' => '2026-12-31',
+                'reference' => str_repeat('R', 65),
+                'items' => [
+                    ['description' => 'SDK fixture line', 'quantity' => 1, 'unit_price' => '100.00'],
+                ],
+            ]);
+            $this->fail('expected a validation ApiException');
+        } catch (ApiException $e) {
+            $this->assertSame(422, $e->status);
+            $this->assertSame('validation', $e->kind);
+            $this->assertSame('reference', $e->param);
+        }
+    }
+
     public function testInvoicesUpdate(): void
     {
         $client = $this->replayClient('invoices/update');
@@ -222,6 +248,16 @@ final class ResourcesTest extends TestCase
         $client->paymentLinks->cancel(FixtureIds::id('MANZA_FIXTURE_CANCELLABLE_PAYMENT_LINK_ID'));
     }
 
+    /** Read-only, so it shares the get cassette. */
+    public function testPaymentLinksGetPassesReversedAmountThrough(): void
+    {
+        $client = $this->replayClient('payment_links/get');
+
+        $resp = $client->paymentLinks->get(FixtureIds::id('MANZA_FIXTURE_PAYMENT_LINK_ID'));
+
+        $this->assertIsString($resp->body['reversed_amount'] ?? null);
+    }
+
     public function testCheckoutSessions(): void
     {
         $client = $this->replayClient('checkout_sessions/create', 'checkout_sessions/get');
@@ -246,6 +282,19 @@ final class ResourcesTest extends TestCase
         $this->assertIsString($resp->body['status'] ?? null, 'expected string status');
     }
 
+    /**
+     * Read-only, so it shares the get cassette. The fixture session is never
+     * paid: its `transaction`, and so `transaction.reversals`, is null.
+     */
+    public function testCheckoutSessionsGetPassesReversedAmountThrough(): void
+    {
+        $client = $this->replayClient('checkout_sessions/get');
+
+        $resp = $client->checkoutSessions->get(FixtureIds::id('MANZA_FIXTURE_CHECKOUT_SESSION_ID'));
+
+        $this->assertIsString($resp->body['reversed_amount'] ?? null);
+    }
+
     public function testWebhookEndpoints(): void
     {
         $client = $this->replayClient('webhook_endpoints/list', 'webhook_endpoints/get');
@@ -254,6 +303,34 @@ final class ResourcesTest extends TestCase
         $client->webhookEndpoints->get(FixtureIds::id('MANZA_FIXTURE_WEBHOOK_ID'));
 
         $this->addToAssertionCount(1); // both calls matched their cassette interactions
+    }
+
+    /**
+     * The seeded endpoint has no failed delivery yet (one fails only after
+     * ~28h of retries), so this records the answer's shape with count 0.
+     */
+    public function testWebhookEndpointsRetryFailedAnswers202QueuedWithTheCount(): void
+    {
+        $client = $this->replayClient('webhook_endpoints/retry_failed');
+
+        $resp = $client->webhookEndpoints->retryFailed(FixtureIds::id('MANZA_FIXTURE_WEBHOOK_ID'));
+
+        $this->assertSame(202, $resp->status);
+        $this->assertSame(['status' => 'queued', 'count' => 0], $resp->body);
+    }
+
+    public function testWebhookEndpointsRetryFailedOnADisabledEndpointIsAStateError(): void
+    {
+        $client = $this->replayClient('webhook_endpoints/retry_failed_disabled');
+
+        try {
+            $client->webhookEndpoints->retryFailed(FixtureIds::id('MANZA_FIXTURE_DISABLED_WEBHOOK_ID'));
+            $this->fail('expected a validation ApiException');
+        } catch (ApiException $e) {
+            $this->assertSame(422, $e->status);
+            $this->assertSame('validation', $e->kind);
+            $this->assertSame('state_error', $e->type);
+        }
     }
 
     public function testPaymentsCreateCarriesClientReferenceAndTransferMethod(): void

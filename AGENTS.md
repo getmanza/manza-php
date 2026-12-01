@@ -36,6 +36,8 @@ $manza->payeeTrustRequests->get($id);
 $manza->payments->create([... 'client_reference' => 'po_1']);   // transferDrafts: deprecated alias (subclass), same paths
 $manza->payments->get($id);                   // authorization: status, refusal_reason
 $manza->transferAuthorizer->get();            // singular; kind not_found when none is enrolled
+$manza->webhookDeliveries->list($endpointId, status: 'failed');   // get($id), retry($id); webhookEndpoints->retryFailed($id)
+$manza->webhookListeners->create(events: []);  // beta; stream($listener) is a Generator of ListenerEvent / ListenerClosed; close($id)
 
 // Webhooks: raw body + any header form ($_SERVER, PSR-7, Symfony); \InvalidArgumentException on failure
 $event = Webhook::constructEvent($rawBody, $_SERVER, $secret);   // Webhook::verify(...): bool, Webhook::sign(...)
@@ -52,12 +54,12 @@ catch (PlanLimitReachedException $e) { $e->limitKind; $e->current; $e->max; }   
 catch (ApiException $e) { if ($e->kind === 'conflict') { $e->paymentId; } }
 ```
 
-Resources: `accounts`, `beneficiaries`, `checkoutSessions`, `customers`, `entity`, `invoices`, `payeeTrustRequests`, `paymentLinks`, `payments` (`transferDrafts` is its deprecated alias), `transferAuthorizer`, `webhookEndpoints`.
+Resources: `accounts`, `beneficiaries`, `checkoutSessions`, `customers`, `entity`, `invoices`, `payeeTrustRequests`, `paymentLinks`, `payments` (`transferDrafts` is its deprecated alias), `transferAuthorizer`, `webhookDeliveries`, `webhookEndpoints`, `webhookListeners` (beta; scope `webhook_listeners:write`). `Manza\WebhookEvents` and `Manza\Reversal` hold constants for open strings, never enums.
 
 `examples/transfer_authorizer/` is a runnable authorizer (`php -S`), creator and preflight; its classes load through an `autoload-dev` entry and `.gitattributes` keeps it out of the package. Its tests live in `tests/Examples/`.
 
 - `Manza\Page`: cursor-based pagination (`data`, `hasMore`, `nextCursor`, `next()`), hard cap of 100 per page (`Page::MAX_PER_PAGE`)
-- Errors: **one** class, `Manza\Exception\ApiException`, discriminated by `$e->kind`, never by status code. Its one subclass, `PlanLimitReachedException` (since 2.0), is a 422 `type` `plan_limit_reached` of kind `validation` carrying `limitKind` (the API's `kind`, renamed because `$kind` is the discriminator), `current` and `max`. Eight kinds; with `ConnectionException` and `ConfigurationException` that makes the family's ten error types, and the `PlanLimitReachedException` subclass (a `validation` kind, not a ninth) is the eleventh class: `authentication` (401), `forbidden` (403), `not_found` (404), `validation` (400, 422), `conflict` (409, carries `paymentId`), `rate_limit` (429, carries `retryAfter`), `server` (5xx), `api` (anything else). Transport failures throw `ConnectionException`, bad configuration throws `ConfigurationException`.
+- Errors: **one** class, `Manza\Exception\ApiException`, discriminated by `$e->kind`, never by status code. Its two subclasses: `PlanLimitReachedException` (since 2.0), a 422 `type` `plan_limit_reached` of kind `validation` carrying `limitKind` (the API's `kind`, renamed because `$kind` is the discriminator), `current` and `max`; and `EntityRestrictedException` (since 2.1), a 403 `type` `entity_restricted` of kind `forbidden` (staff keep the entity read-only). Eight kinds; with `ConnectionException` and `ConfigurationException` that makes the family's ten error types, and the two subclasses add no new kinds (the other SDKs count them as their eleventh and twelfth error classes): `authentication` (401), `forbidden` (403), `not_found` (404), `validation` (400, 422), `conflict` (409, carries `paymentId`), `rate_limit` (429, carries `retryAfter`), `server` (5xx), `api` (anything else). Transport failures throw `ConnectionException`, bad configuration throws `ConfigurationException`.
 - Snake-case wire format: responses are associative arrays with the API's keys, no typed models. **No auto-camelCasing.**
 
 ## How to work in this codebase
@@ -71,13 +73,14 @@ Resources: `accounts`, `beneficiaries`, `checkoutSessions`, `customers`, `entity
 
 - **Never call a live Manza API** from tests, scripts or Claude sessions. Tests replay manza-ruby's cassettes only. Live staging calls create real transfers and approval requests for the team. Only manza-ruby records cassettes; a feature that needs a cassette that does not exist is a manza-ruby change first.
 - **Cassette contract.**
-  - Cassettes come from the manza-ruby release pinned in `scripts/fetch-cassettes.sh` (`v2.0.0`; `cassettes-vX.Y.Z.tar.gz`; bump the pin deliberately, `latest` resolves the newest tag); they land in `tests/fixtures/cassettes/` (git-ignored).
+  - Cassettes come from the manza-ruby release pinned in `scripts/fetch-cassettes.sh` (`v2.1.0`; `cassettes-vX.Y.Z.tar.gz`; bump the pin deliberately, `latest` resolves the newest tag); they land in `tests/fixtures/cassettes/` (git-ignored).
   - They are recorded against `https://ma.manza.dev`; the replay handler ignores the host.
   - Load one cassette per test: `payments/authorize` vs `authorize_same_key` (and `authorize_bad_signature`), and `create` vs `create_duplicate`, share method + URI, so loading both makes the first one win.
   - The four authorize cassettes match the body minus `signature` (`CassetteReplayHandler::clientIgnoringSignature()`).
   - Every other cassette matches method, path, query (key order ignored) and **semantic JSON body** (decoded, string keys sorted, list order kept; non-JSON bodies compare byte for byte).
   - Cassette responses carry no `Content-Length`; the handler synthesises a response with only `Content-Type`.
   - `tests/FixtureIds.php` must stay identical to manza-ruby's `spec/support/fixture_ids.rb` (same env var names, same placeholders).
+  - The listen stream (server-sent events) has no cassette: `tests/WebhookListenerStreamTest.php` runs it against `tests/Support/SseStubServer.php`, a child PHP process on a local socket. It must keep proving that an absolute `stream_url` on another host sends the key only to the client's base URL.
 - **Hosts.** Default `https://ma.manza.finance` (Morocco), South Africa `https://za.manza.finance`, staging and cassettes `https://ma.manza.dev`. Env vars are `MANZA_API_KEY`, `MANZA_BASE_URL`, `MANZA_API_VERSION`; the `ZAZU_*` names are read as a deprecated fallback (one-time `E_USER_DEPRECATED` warning) in 1.x and 2.0. Fixture env vars are `MANZA_FIXTURE_*` with no fallback.
 - **Public API breaks are deliberate.** A break is named in `CHANGELOG.md` and released as a major version, never slipped into a minor.
 - **The error model is shared across the SDK family.** Adding an error kind means coordinating manza-ruby and manza-ts at minimum; `conflict` is one of the eight `ApiException::$kind` values and carries `paymentId` for 409 responses.
@@ -160,7 +163,7 @@ Commands are the ones in `.github/workflows/ci.yml`. CI uses PHP 8.3; local PHP 
 
 ```bash
 # One-time setup
-scripts/fetch-cassettes.sh        # the pinned manza-ruby release (v2.0.0); or scripts/fetch-cassettes.sh v1.2.0
+scripts/fetch-cassettes.sh        # the pinned manza-ruby release (v2.1.0); or scripts/fetch-cassettes.sh v1.2.0
 composer install --no-interaction --prefer-dist
 
 # Daily loop

@@ -11,8 +11,10 @@ use Manza\Response;
  * One-off hosted checkout sessions. No list, update, or delete; sessions
  * are created and inspected by id. State (`open`, `processing`,
  * `clearing`, `complete`, `expired`) transitions are read-only from the
- * SDK's perspective. Responses carry `settled_at` and the paying
- * `transaction`.
+ * SDK's perspective. Responses carry `settled_at`, `reversed_amount` (a
+ * decimal string: what refunds and chargebacks took back) and the paying
+ * `transaction`, whose `reversals` lists each refund or chargeback (see
+ * {@see \Manza\Reversal}).
  */
 final class CheckoutSessions extends AbstractResource
 {
